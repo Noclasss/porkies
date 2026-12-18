@@ -3,9 +3,11 @@
 <title>Porkies - the bluffing trivia party game</title>
 <script>document.documentElement.dataset.theme=localStorage.porkiesTheme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Lilita+One&display=swap" rel="stylesheet">
 <style>
+.qr{display:block;border-radius:12px;image-rendering:pixelated;max-width:100%;height:auto}.qrbox{display:grid;justify-items:center;gap:4px;font-size:14px;opacity:.9}.sideqr{display:grid;justify-items:center;gap:4px;margin-top:10px;font-size:13px;opacity:.85}.sideqr .qr{width:150px}
 :root{--bg:#fff4ee;--card:#fff;--ink:#2b1d2a;--muted:#7a6874;--line:#f1dcd6;--pink:#ff4f8b;--pink-d:#c42f63;--teal:#14b8a6;--sun:#ffc533;--shadow:0 10px 0 #f0d3cb,0 18px 40px #c46b7a22;color-scheme:light}
 [data-theme=dark]{--bg:#1a1320;--card:#251c2d;--ink:#f6eef4;--muted:#b3a3b0;--line:#3a2d44;--pink:#ff5c95;--pink-d:#b0285a;--teal:#2dd4bf;--sun:#ffcf4d;--shadow:0 10px 0 #120c17,0 18px 40px #0008;color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -387,9 +389,21 @@ const nameOf=id=>{const p=pById(id);return p?p.name:'Someone'};
 // everyone's answers get the same capitalisation so the real one doesn't stand out
 const cap=t=>{t=String(t);return t.charAt(0).toUpperCase()+t.slice(1)};
 function promptEl(t){const [a,b]=String(t).split('___');return el('div',{className:'prompt'},a,b!==undefined?el('mark',{},'\u2003'):null,b||'')}
+// QR code to join, drawn module by module so it stays sharp on a TV; white with a quiet zone so phones read it in dark mode too
+let qrJoin=null;
+function qrCanvas(text,px,label){
+  if(!window.qrcode)return null;
+  const q=qrcode(0,'M');q.addData(text);q.make();
+  const n=q.getModuleCount(),m=4,s=Math.max(2,Math.floor(px/(n+2*m))),c=document.createElement('canvas');
+  c.width=c.height=(n+2*m)*s;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';
+  for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.isDark(r,k))x.fillRect((k+m)*s,(r+m)*s,s,s);
+  c.className='qr';c.setAttribute('role','img');c.setAttribute('aria-label',label||'QR code to join room '+code);return c;
+}
+const joinLink=()=>location.href.split('#')[0]+'#'+code;
+function sideQr(){if(!presenting)return null;qrJoin=qrJoin||qrCanvas(joinLink(),150);return qrJoin?el('div',{className:'sideqr'},qrJoin,el('div',{},'Scan to join')):null}
 function render(){
   // players
-  const pl=$('players');pl.replaceChildren(el('h3',{},'Players '+V.players.length+'/'+MAX_PLAYERS));
+  const pl=$('players');pl.replaceChildren(el('h3',{},'Players '+V.players.length+'/'+MAX_PLAYERS));const sq=V.phase!=='lobby'&&sideQr();
   [...V.players].sort((a,b)=>b.score-a.score).forEach((p,i)=>{
     const g=V.gains&&V.gains[p.id];
     pl.append(el('div',{className:'pl'+(p.id===myId?' me':'')+(p.done?' done':'')},avEl(p.av|0),
@@ -397,6 +411,7 @@ function render(){
       el('span',{className:'pts'},String(p.score)),g?el('span',{className:'gain'},'+'+g):null,
       isHost&&p.id!==myId?el('button',{className:'alt kick',title:'Remove '+p.name,ariaLabel:'Remove '+p.name,onclick:()=>confirm('Remove '+p.name+' from the room?')&&toHost({t:'kick',id:p.id})},'\u2715'):null));
   });
+  if(sq)pl.append(sq);
   // stage: rebuilt only when what you can do changes, so typing isn't interrupted
   const key=[V.phase,V.qi,myLie,myVote,nope,V.phase==='lobby'?V.players.length:''].join('|');
   if(key!==skey){skey=key;buildStage()}
@@ -412,7 +427,7 @@ function buildStage(){
   if(V.phase==='lobby'){
     const link=location.href.split('#')[0]+'#'+code;
     const copy=el('button',{className:'alt',onclick:()=>{navigator.clipboard&&navigator.clipboard.writeText(link);copy.textContent='\u2714 Copied!'}},'\u{1F517} Copy invite link');
-    s.append(el('h2',{},'Get your liars in'),el('div',{className:'code',ariaLabel:'Room code '+code},code),copy,el('p',{},'2 to '+MAX_PLAYERS+' players. Best with 3 or more.'));
+    s.append(el('h2',{},'Get your liars in'),el('div',{className:'code',ariaLabel:'Room code '+code},code),(c=>c&&el('div',{className:'qrbox'},c,'Scan with your phone camera to join'))(qrCanvas(joinLink(),presenting?320:180)),copy,el('p',{},'2 to '+MAX_PLAYERS+' players. Best with 3 or more.'));
     if(isHost){
       const n=el('select',{ariaLabel:'Questions'});[5,7,10,15].forEach(x=>n.append(el('option',{value:x,selected:x===G.s.n},x+' questions')));
       const wt=el('select',{ariaLabel:'Writing time'});[30,45,60,90].forEach(x=>wt.append(el('option',{value:x,selected:x===G.s.wt},x+'s to write')));
