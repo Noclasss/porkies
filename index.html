@@ -23,6 +23,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 #theme{background:var(--card);color:var(--ink);border:2px solid var(--line);box-shadow:none;padding:4px 10px;font-size:18px;border-radius:999px}
 input,select{font:inherit;padding:10px 14px;border-radius:14px;border:3px solid var(--line);background:var(--card);color:var(--ink)}
 label{display:grid;gap:4px;font-weight:600;text-align:left}
+label.present{display:flex;gap:8px;align-items:center;font-weight:400;font-size:15px;color:var(--muted)}label.present input{width:20px;height:20px;accent-color:var(--pink)}
+body.presenting .prompt{font-size:clamp(28px,4.2vw,52px)}body.presenting #stage{min-height:70dvh}body.presenting .opts button{font-size:26px}body.presenting .rv .t{font-size:26px}
+.opts button.show:disabled{opacity:1;cursor:default;transform:none}
 .card{background:var(--card);border:3px solid var(--line);border-radius:26px;box-shadow:var(--shadow)}
 #home{max-width:480px;margin:4vh auto;padding:30px;display:grid;gap:14px;width:calc(100% - 24px)}
 .hero{text-align:center}.hero .logo{font-size:76px;display:inline-block;transform:rotate(-3deg)}
@@ -89,6 +92,7 @@ label{display:grid;gap:4px;font-weight:600;text-align:left}
   <div class="how"><div><b>&#x270D;&#xFE0F;</b>Write a believable lie</div><div><b>&#x1F914;</b>Find the real answer</div><div><b>&#x1F3C6;</b>Score for fooling friends</div></div>
   <div class="who"><button id="avBtn" class="alt" title="Change avatar" aria-label="Change avatar"></button><label>Your name <input id="name" maxlength="16" autocomplete="nickname" placeholder="e.g. Pinocchio"></label></div>
   <button id="createBtn">Create a private room</button>
+  <label class="present"><input type="checkbox" id="present"> &#x1F4FA; Present on this screen. I&#39;m hosting on a big screen and won&#39;t play.</label>
   <div class="or">or join friends</div>
   <div class="row"><input id="codeIn" placeholder="CODE" maxlength="5" aria-label="Room code" autocapitalize="characters"><button id="joinBtn" class="alt">Join</button></div>
   <p id="homeMsg" class="msg" role="status"></p>
@@ -237,10 +241,11 @@ function pickQs(n){
 }
 
 // ---- networking (same pattern as Scrawl: PeerJS + Cloudflare TURN relay) ----
-let peer=null,hostConn=null,isHost=false,myId='',myName='',code='',myAv=clamp(parseInt(localStorage.porkiesAv,10)||Math.random()*AVATARS.length|0,0,AVATARS.length-1);
+let presenting=false,peer=null,hostConn=null,isHost=false,myId='',myName='',code='',myAv=clamp(parseInt(localStorage.porkiesAv,10)||Math.random()*AVATARS.length|0,0,AVATARS.length-1);
 const conns={};
 function send(id,m){if(id===myId)recv(m);else if(conns[id]&&conns[id].open)conns[id].send(m)}
-function bcast(m,except){G.players.forEach(p=>p.id!==except&&send(p.id,m))}
+// a presenting host isn't a player but still needs to see everything that's public
+function bcast(m,except){G.players.forEach(p=>p.id!==except&&send(p.id,m));if(presenting&&except!==myId)recv(m)}
 function toHost(m){if(isHost)handle(myId,m);else if(hostConn&&hostConn.open)hostConn.send(m)}
 function homeMsg(t){$('homeMsg').textContent=t}
 function newCode(){let s='';for(let i=0;i<5;i++)s+=CODE_CHARS[Math.random()*CODE_CHARS.length|0];return s}
@@ -252,9 +257,9 @@ function peerOpts(){
     .then(j=>{const s=j&&j.iceServers;return s?{debug:0,config:{iceServers:[].concat(s)}}:{debug:0}}));
 }
 async function createRoom(){
-  getName();code=newCode();homeMsg('Creating room...');
+  presenting=$('present').checked;if(!presenting)getName();code=newCode();homeMsg('Creating room...');
   peer=new Peer(PREFIX+code,await peerOpts());
-  peer.on('open',id=>{isHost=true;myId=id;G=newGame();addPlayer(myId,myName,myAv);setInterval(tick,1000);enterGame();sync()});
+  peer.on('open',id=>{isHost=true;myId=id;G=newGame();if(!presenting)addPlayer(myId,myName,myAv);setInterval(tick,1000);enterGame();sync()});
   peer.on('connection',c=>{c.on('data',d=>handle(c.peer,d));c.on('close',()=>removePlayer(c.peer));c.on('open',()=>{conns[c.peer]=c})});
   peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();createRoom()}else if(!myId)homeMsg('Could not create room: '+e.type);else toast('Connection problem: '+e.type)});
   addEventListener('beforeunload',e=>{if(G&&G.players.length>1){e.preventDefault();e.returnValue=''}});
@@ -273,7 +278,7 @@ async function joinRoom(){
   });
   peer.on('error',e=>homeMsg(e.type==='peer-unavailable'?'Room '+code+' not found. Check the code?':'Could not join: '+e.type));
 }
-function enterGame(){$('home').hidden=true;$('game').hidden=false;$('miniLogo').hidden=$('roomInfo').hidden=false;$('roomInfo').textContent='Room '+code;location.hash=code}
+function enterGame(){$('home').hidden=true;$('game').hidden=false;$('miniLogo').hidden=$('roomInfo').hidden=false;$('roomInfo').textContent='Room '+code+(presenting?' \u00B7 \u{1F4FA} presenting':'');document.body.classList.toggle('presenting',presenting);location.hash=code}
 
 // ---- host game logic ----
 let G=null;
@@ -413,10 +418,11 @@ function buildStage(){
       const wt=el('select',{ariaLabel:'Writing time'});[30,45,60,90].forEach(x=>wt.append(el('option',{value:x,selected:x===G.s.wt},x+'s to write')));
       const msg=el('p',{className:'msg'});
       s.append(el('div',{className:'set'},n,wt),el('button',{style:'font-size:22px;padding:14px 34px',onclick:()=>{if(G.players.length<2)return msg.textContent='Waiting for at least one friend to join...';toHost({t:'start',s:{n:+n.value,wt:+wt.value}})}},'\u25B6 Start game'),msg);
-    }else s.append(el('p',{},'Waiting for '+nameOf(V.host)+' to start...'));
+    }else s.append(el('p',{},'Waiting for '+(pById(V.host)?nameOf(V.host):'the host')+' to start...'));
   }else if(V.phase==='write'){
     s.append(timer(),head(),promptEl(V.prompt));
-    if(myLie){s.append(el('p',{},'Your porky:'),el('div',{className:'mine'},cap(myLie)),el('p',{className:'waiting'}))}
+    if(presenting){s.append(el('p',{style:'font-size:22px;margin:0'},'\u270D\uFE0F Everyone is writing a porky on their phone...'),el('p',{className:'waiting'}))}
+    else if(myLie){s.append(el('p',{},'Your porky:'),el('div',{className:'mine'},cap(myLie)),el('p',{className:'waiting'}))}
     else{
       const inp=el('input',{maxLength:40,placeholder:'Type a believable lie...',ariaLabel:'Your lie',autocomplete:'off'});
       const go=()=>{if(inp.value.trim())toHost({t:'lie',text:inp.value})};
@@ -426,7 +432,8 @@ function buildStage(){
     }
   }else if(V.phase==='vote'){
     s.append(timer(),head(),promptEl(V.prompt));
-    if(myVote!==null){s.append(el('p',{},'You picked:'),el('div',{className:'mine'},cap(V.opts[myVote])),el('p',{className:'waiting'}))}
+    if(presenting){s.append(el('p',{style:'margin:0;font-weight:600;font-size:22px'},'Which one is the truth? Vote on your phone!'),el('div',{className:'opts'},...V.opts.map(o=>el('button',{className:'show',disabled:true},cap(o)))),el('p',{className:'waiting'}))}
+    else if(myVote!==null){s.append(el('p',{},'You picked:'),el('div',{className:'mine'},cap(V.opts[myVote])),el('p',{className:'waiting'}))}
     else{
       const mine=norm(myLie);
       s.append(el('p',{style:'margin:0;font-weight:600'},'Which one is the truth?'),
@@ -509,6 +516,17 @@ if(location.hash==='#test'){
   handle('H',{t:'again'});ok(G.phase==='lobby','play again returns to lobby');
   handle('H',{t:'start',s:{n:3,wt:30}});removePlayer('B');ok(G.phase==='write'&&G.players.length===2,'a player leaving mid-game keeps it going');
   removePlayer('C');ok(G.phase==='lobby','down to one player: back to lobby');
+  // presenting host: runs the game, isn't a player, sees public state but never the truth early
+  presenting=true;V={phase:'lobby',players:[],opts:[]};G=newGame();logs.B=[];logs.C=[];
+  handle('B',{t:'hello',name:'Bob',av:3});handle('C',{t:'hello',name:'Cat',av:5});
+  handle('H',{t:'start',s:{n:3,wt:30}});ok(G.players.length===2&&!find('H')&&G.phase==='write'&&V.phase==='write','presenter starts a 2-player game without playing');
+  handle('H',{t:'lie',text:'sneaky'});ok(!('H' in G.lies),'presenter cannot submit a lie');
+  const pq=curQ();handle('B',{t:'lie',text:'bob lie'});handle('C',{t:'lie',text:'cat lie'});
+  ok(V.phase==='vote'&&V.opts.length>=3&&!JSON.stringify(V).includes('"truth"'),'presenter sees the options but not which is true');
+  buildStage();ok($('stage').querySelectorAll('.opts button.show:disabled').length===V.opts.length,'presenter screen shows the options, not clickable');
+  handle('B',{t:'vote',i:G.opts.findIndex(o=>o.truth)});handle('C',{t:'vote',i:G.opts.findIndex(o=>o.authors.includes('B'))});
+  ok(V.phase==='reveal'&&V.opts.find(o=>o.truth).text===pq[1]&&find('B').score===TRUTH_PTS+FOOL_PTS,'presenter sees the reveal and scores are right');
+  presenting=false;
   document.body.replaceChildren($('testOut'));$('testOut').hidden=false;$('testOut').textContent=(fails?fails+' FAILED':'ALL PASSED')+'\n'+out.join('\n');
 }
 </script>
